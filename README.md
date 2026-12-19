@@ -2,7 +2,7 @@
 
 A Windows graphics add-on for **For the Glory: A Europa Universalis Game**. Play in a centered borderless window, enlarge the interface without zooming the map, and add animated waves and drifting clouds. One DLL supports both the Steam and GOG builds listed below. The add-on leaves the game executable and save files unchanged.
 
-**[Download 1.0.0-beta.1 for Windows](https://github.com/Bezimienny111/FTG-Graphics-Extender/releases/download/v1.0.0-beta.1/FTG-Graphics-Extender-1.0.0-beta.1.zip)** · [Release notes and checksum](https://github.com/Bezimienny111/FTG-Graphics-Extender/releases/tag/v1.0.0-beta.1)
+**[Download 1.0.0-beta.2 for Windows](https://github.com/Bezimienny111/FTG-Graphics-Extender/releases/download/v1.0.0-beta.2/FTG-Graphics-Extender-1.0.0-beta.2.zip)** · [Release notes and checksum](https://github.com/Bezimienny111/FTG-Graphics-Extender/releases/tag/v1.0.0-beta.2)
 
 [![Steam campaign at 2560 × 1440 with an enlarged province panel, map tooltip and animated map effects enabled](docs/images/campaign.png)](docs/images/campaign.png)
 
@@ -10,11 +10,13 @@ A Windows graphics add-on for **For the Glory: A Europa Universalis Game**. Play
 
 ## Install
 
+**Upgrading from beta.1?** Close the game and replace only `ddraw.dll` to keep your current `FTGWindow.ini` settings.
+
 1. Close the game. Open the installation folder containing `FTG.exe`.
 2. Back up any existing `ddraw.dll` and `FTGWindow.ini`, including files from FTG Borderless Fix. The two add-ons use the same DLL name. Use only one at a time.
-3. Extract `ddraw.dll` and `FTGWindow.ini` from the [release ZIP](https://github.com/Bezimienny111/FTG-Graphics-Extender/releases/tag/v1.0.0-beta.1) next to `FTG.exe`. GitHub's automatic source archives require compilation.
+3. Extract `ddraw.dll` and `FTGWindow.ini` from the [release ZIP](https://github.com/Bezimienny111/FTG-Graphics-Extender/releases/tag/v1.0.0-beta.2) next to `FTG.exe`. GitHub's automatic source archives require compilation.
 4. Choose **windowed mode** in For the Glory. For a borderless window that fills the screen, set the game resolution to your desktop resolution.
-5. Start a campaign and open **Menu → Options**. Increase **UI Scale** and adjust **Top Bar Scale** separately. Both start at 100%. Turn on **Water Waves** and **Map Clouds** under **Map Effects** to see the animated map.
+5. Start a campaign and open **Menu → Options**. In the **Graphics** panel beside the game options, adjust **UI Scale** and **Top Bar Scale** separately. Both start at 100%. Turn on **Water Waves** and **Map Clouds** under **Map Effects** to see the animated map.
 
 ## Adjust the interface
 
@@ -22,7 +24,7 @@ The two scales change in 10% steps from 100% to 200%. The available space on scr
 
 | In-game settings | Right-click menu |
 | :---: | :---: |
-| ![Options showing UI Scale at 170%, Top Bar Scale at 140% and both effects on](docs/images/options.png) | ![Scaled diplomacy context menu showing available and disabled actions](docs/images/context-menu.png) |
+| ![Game speed options and the separate Graphics panel with both map effects enabled](docs/images/options.png) | ![Scaled diplomacy context menu showing available and disabled actions](docs/images/context-menu.png) |
 
 ![GOG game objective popup at 200% showing the enlarged text and Start Game button](docs/images/gog-popup.png)
 

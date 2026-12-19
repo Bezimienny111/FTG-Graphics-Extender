@@ -72,6 +72,7 @@ struct PopupHeaderDrag {
 
 struct PanelArt {
     BYTE* heading;
+    BYTE* options;
     BYTE* buttons[3][3];
 };
 
@@ -93,6 +94,7 @@ BYTE* activeCountry = nullptr;
 BYTE* controllerSurface = nullptr;
 BYTE* scaleOptions = nullptr;
 enum OptionButton { UiMinus, UiPlus, BarMinus, BarPlus, Waves, Clouds, OptionButtonCount };
+RECT graphicsPanel{};
 RECT optionButtons[OptionButtonCount] = {};
 int scalePress = -1;
 bool scaleSaved = true;
@@ -138,6 +140,7 @@ BYTE* ThemeImage(const char* name, int minWidth, int minHeight, bool transparent
 }
 
 void LoadPanelArt() {
+    art.options = ThemeImage("options\\bg_options.bmp", 352, 450);
     art.heading = ThemeImage("ibb\\btn_popupdialog.bmp", 40, 21);
     const char* states[]{"plain", "over", "down"};
     const char* pieces[]{"l", "c", "r"};
@@ -373,26 +376,23 @@ InterfaceScale::ToolbarLayout LayoutStatusBar(BYTE* surface) {
         nativeLeft, visibleLeft, InterfaceScale::toolbarRequested);
 }
 
-void DrawScaleRow(POINT origin, int number, const char* label, int percent) {
-    const long y = origin.y + 160 + number * 26;
-    const int left = number * 2;
-    auto& minus = optionButtons[left];
-    auto& plus = optionButtons[left + 1];
-    minus = {origin.x + 198, y, origin.x + 226, y + 20};
-    plus = {origin.x + 264, y, origin.x + 292, y + 20};
+void DrawScaleRow(const RECT& row, OptionButton item, const char* label, int percent) {
+    auto& minus = optionButtons[item];
+    auto& plus = optionButtons[item + 1];
+    minus = {row.right - 94, row.top, row.right - 66, row.bottom};
+    plus = {row.right - 28, row.top, row.right, row.bottom};
     char value[8]{};
     snprintf(value, sizeof(value), "%d%%", percent);
-    Text(label, origin.x + 62, y + 3, 125);
-    DrawAction(minus, "-", Inside(minus, pointer), scalePress == left);
-    DrawAction(plus, "+", Inside(plus, pointer), scalePress == left + 1);
-    CenterText(value, {minus.right, y + 3, plus.left, y + 20}, true);
+    Text(label, row.left, row.top + 3, minus.left - row.left);
+    DrawAction(minus, "-", Inside(minus, pointer), scalePress == item);
+    DrawAction(plus, "+", Inside(plus, pointer), scalePress == item + 1);
+    CenterText(value, {minus.right, row.top + 3, plus.left, row.bottom}, true);
 }
 
-void DrawEffectOption(POINT origin, OptionButton item, const char* label, bool enabled) {
-    const long y = origin.y + (item == Waves ? 275 : 300);
+void DrawEffectOption(const RECT& row, OptionButton item, const char* label, bool enabled) {
     auto& button = optionButtons[item];
-    button = {origin.x + 242, y, origin.x + 292, y + 20};
-    Text(label, origin.x + 62, y + 3, 160);
+    button = {row.right - 50, row.top, row.right, row.bottom};
+    Text(label, row.left, row.top + 3, button.left - row.left);
     DrawAction(button, enabled ? "ON" : "OFF", Inside(button, pointer), scalePress == item);
 }
 
@@ -400,34 +400,56 @@ int __fastcall DrawScaleOptions(BYTE* option, void*, int pass) {
     using Draw = int (__thiscall*)(BYTE*, int);
     const int result = reinterpret_cast<Draw>(steamImage + scaleProfile.optionsDrawRva)(option, pass);
     scaleOptions = option;
+    graphicsPanel = {};
     std::fill(std::begin(optionButtons), std::end(optionButtons), RECT{});
     if (!InterfaceScale::ready || !ScaleOptionsOpen()) return result;
     PrepareInterfaceArt();
-    if (!font) return result;
+    if (!font || (!art.options && !art.heading)) return result;
     auto* background = Field<BYTE*>(option, scaleProfile.optionsBackgroundOffset);
     if (!background) return result;
     POINT origin{};
     Method<void (__thiscall*)(BYTE*, POINT*)>(background, scaleProfile.controlPositionSlot)(background, &origin);
-    DrawScaleRow(origin, 0, "UI SCALE", InterfaceScale::requested);
-    if (InterfaceScale::toolbarReady) DrawScaleRow(origin, 1, "TOP BAR SCALE", InterfaceScale::toolbarRequested);
-    if (Water::activeRenderer) {
-        Text("MAP EFFECTS", origin.x + 62, origin.y + 251, 228, false, true);
-        DrawEffectOption(origin, Waves, "WATER WAVES", Water::wavesEnabled);
-        DrawEffectOption(origin, Clouds, "MAP CLOUDS", Water::cloudsEnabled);
-    }
     auto* surface = GameSurface();
-    if (!scaleSaved) {
-        Text("Could not save settings", origin.x + 62, origin.y + 211, 228, true);
-    } else if (surface) {
-        const int effectiveSidebar = SidebarScale(surface);
-        const int effectiveBar = InterfaceScale::toolbar.percent;
-        if (effectiveSidebar < InterfaceScale::requested ||
-            (InterfaceScale::toolbarReady && effectiveBar < InterfaceScale::toolbarRequested)) {
-            char limits[48]{};
-            snprintf(limits, sizeof(limits), "Fits here: UI %d%%, Top Bar %d%%", effectiveSidebar, effectiveBar);
-            Text(limits, origin.x + 62, origin.y + 211, 228, true);
-        }
+    if (!surface) return result;
+    // Leave the full native dialog free for the speed, autosave and volume controls.
+    const auto screen = SurfaceBounds(surface);
+    const long x = (origin.x + 352 + 8) & ~1L;
+    const long y = origin.y;
+    const long width = (std::min)(352L, screen.right - x - 8) & ~3L;
+    if (width < 208 || y < 0 || y + 450 > screen.bottom) return result;
+    graphicsPanel = {x, y, x + width, y + 450};
+    if (art.options) {
+        // Trim the middle of the ribbon on narrow screens, preserving both borders.
+        const long half = width / 2;
+        DrawPart(art.options, {0, 0, half, 450}, x, y);
+        DrawPart(art.options, {352 - half, 0, 352, 450}, x + half, y);
+    } else {
+        Frame(art.heading, {0, 0, 40, 21}, graphicsPanel, 6);
     }
+    const long inset = (std::max)(24L, (width - 232) / 2) & ~1L;
+    const auto row = [&](long dy) -> RECT { return {x + inset, y + dy, x + width - inset, y + dy + 20}; };
+    const bool compact = width < 264;
+    auto* labelFont = font;
+    if (auto* title = CachedInterfaceFont(interfaceFonts[2])) font = title;
+    CenterText("GRAPHICS", row(32), true);
+    font = labelFont;
+    CenterText("INTERFACE", row(95), true);
+    DrawScaleRow(row(124), UiMinus, compact ? "UI" : "UI SCALE", InterfaceScale::requested);
+    if (InterfaceScale::toolbarReady)
+        DrawScaleRow(row(156), BarMinus, compact ? "TOP BAR" : "TOP BAR SCALE", InterfaceScale::toolbarRequested);
+    if (Water::activeRenderer) {
+        CenterText("MAP EFFECTS", row(238), true);
+        DrawEffectOption(row(267), Waves, "WATER WAVES", Water::wavesEnabled);
+        DrawEffectOption(row(299), Clouds, "MAP CLOUDS", Water::cloudsEnabled);
+    }
+    const int sidebar = SidebarScale(surface);
+    const int bar = InterfaceScale::toolbar.percent;
+    if (sidebar < InterfaceScale::requested || (InterfaceScale::toolbarReady && bar < InterfaceScale::toolbarRequested)) {
+        char limits[48]{};
+        snprintf(limits, sizeof(limits), "Fits: UI %d%%, Bar %d%%", sidebar, bar);
+        CenterText(limits, row(185));
+    }
+    CenterText(scaleSaved ? "Changes saved instantly" : "Could not save settings", row(394), !scaleSaved);
     return result;
 }
 

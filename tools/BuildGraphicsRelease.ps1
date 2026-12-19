@@ -56,6 +56,6 @@ $ini = Join-Path $package 'FTGWindow.ini'
 $readme = Join-Path $package 'README.txt'
 Copy-Item -LiteralPath (Join-Path $assets 'FTGWindow.ini') -Destination $ini -Force
 Copy-Item -LiteralPath (Join-Path $assets 'README.txt') -Destination $readme -Force
-$archive = Join-Path $output 'FTG-Graphics-Extender-1.0.0-beta.1.zip'
+$archive = Join-Path $output 'FTG-Graphics-Extender-1.0.0-beta.2.zip'
 Compress-Archive -LiteralPath $dll, $ini, $readme -DestinationPath $archive -Force
 Get-Item -LiteralPath $archive

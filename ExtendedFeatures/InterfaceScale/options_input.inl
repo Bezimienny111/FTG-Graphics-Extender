@@ -22,9 +22,10 @@ bool ProcessInterfaceScaleInput(HWND window, UINT message, LPARAM lParam) {
         return false;
     }
     if (message != WM_LBUTTONUP) {
-        scalePress = hit;
+        // Pair each release with the panel that received the press, including blank space.
+        scalePress = hit < 0 && Inside(graphicsPanel, pointer) ? OptionButtonCount : hit;
         if (hit >= 0) InvalidateRect(window, nullptr, FALSE);
-        return hit >= 0;
+        return scalePress >= 0;
     }
     const int pressed = scalePress;
     scalePress = -1;

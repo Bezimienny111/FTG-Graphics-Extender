@@ -15,7 +15,7 @@
 #include "ExtendedFeatures/InterfaceScale/graphics_hooks.h"
 
 namespace {
-constexpr char proxyVersion[] = "1.0.0-beta.1";
+constexpr char proxyVersion[] = "1.0.0-beta.2";
 wchar_t logPath[MAX_PATH] = {};
 
 void WriteLog(const char* format, ...) {
@@ -451,6 +451,12 @@ HWND WINAPI CaptureWindow(DWORD, LPCSTR, LPCSTR, DWORD style, int left, int top,
     captured = {style, left, top, width, height};
     return reinterpret_cast<HWND>(1);
 }
+
+static_assert(Water::VisibleSpan(0, 1088, 1080) == 1080);
+static_assert(Water::VisibleSpan(224, 1376, 1366) == 1142);
+static_assert(Water::VisibleSpan(30, 800, 900) == 770);
+static_assert(Water::VisibleSpan(1080, 1088, 1080) == 0);
+static_assert(Water::VisibleSpan(-1, 800, 800) == 0);
 
 bool TestMapProfile(const BuildProfile& build, BYTE* image, SIZE_T size) {
     if (!build.map) return false;

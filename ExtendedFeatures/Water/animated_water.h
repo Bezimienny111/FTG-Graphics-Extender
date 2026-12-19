@@ -215,6 +215,12 @@ inline T Read(const BYTE* ptr, DWORD offset) {
 inline BYTE* gameImage = nullptr;
 inline const MapRenderProfile* activeRenderer = nullptr;
 
+// FTG rounds the map bounds up to whole tiles (e.g. 1088 rows at 1080p).
+inline constexpr int VisibleSpan(int start, int mapEnd, int surfaceEnd) {
+    const int end = mapEnd < surfaceEnd ? mapEnd : surfaceEnd;
+    return start >= 0 && start < end ? end - start : 0;
+}
+
 // Map pass 2. Modify the destination only, never FTG's scrolling
 // terrain cache. The normal sprite, map label and interface passes follow.
 inline void __stdcall CopyMap(int x, int y, int scrollX, int scrollY, BYTE* target) {
@@ -223,14 +229,13 @@ inline void __stdcall CopyMap(int x, int y, int scrollX, int scrollY, BYTE* targ
     using Copy = void (__stdcall*)(int, int, int, int, BYTE*);
     reinterpret_cast<Copy>(gameImage + renderer.copyMapRva)(x, y, scrollX, scrollY, target);
     if ((!wavesEnabled && !cloudsEnabled) || !target || target != Read<BYTE*>(gameImage, renderer.destinationRva) ||
-        Read<int>(target, surface.bytesPerPixelOffset) != 2 || x < 0 || y < 0) return;
-    const int width = Read<int>(gameImage, renderer.viewRightRva) - x;
-    const int height = Read<int>(gameImage, renderer.viewBottomRva) - y;
+        Read<int>(target, surface.bytesPerPixelOffset) != 2) return;
+    const int width = VisibleSpan(x, Read<int>(gameImage, renderer.viewRightRva), Read<int>(target, surface.widthOffset));
+    const int height = VisibleSpan(y, Read<int>(gameImage, renderer.viewBottomRva), Read<int>(target, surface.heightOffset));
     const int zoom = Read<int>(gameImage, renderer.zoomRva);
     const int format = Read<int>(gameImage, renderer.pixelFormatRva);
     if (zoom < 0 || zoom > 4 || (format != 0 && format != 1) ||
-        width <= 0 || height <= 0 || width > Read<int>(target, surface.widthOffset) - x ||
-        height > Read<int>(target, surface.heightOffset) - y) return;
+        width == 0 || height == 0) return;
 
     const int left = Read<int>(gameImage, renderer.worldLeftRva) >> zoom;
     const int top = Read<int>(gameImage, renderer.worldTopRva) >> zoom;
