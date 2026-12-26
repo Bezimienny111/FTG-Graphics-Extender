@@ -23,4 +23,16 @@ struct MapRenderProfile {
         unsigned lockSlot;
         unsigned unlockSlot;
     } surface;
+    DWORD provincesRva;
+    DWORD provinceCountRva;
+    DWORD terrainsRva;
+    DWORD provinceSize;
+    DWORD terrainOffset;
+    DWORD winterOffset;
+    DWORD modNameRva;
+    DWORD modPrefixRva;
+    DWORD layerFlagsRva;
+    DWORD selectedProvinceRva;
+    DWORD playerRva;
+    DWORD clockRva;
 };

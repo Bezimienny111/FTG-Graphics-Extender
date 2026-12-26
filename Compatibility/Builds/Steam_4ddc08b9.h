@@ -210,6 +210,10 @@ inline constexpr MapRenderProfile steamMap{
     0x492AB0, // worldHeightRva
     0x48AA90, // paletteRva
     {0, 4, 8, 0x0C, 0x18, 2, 3}, // Surface fields and thiscall lock/unlock slots.
+    0x49D190, 0x2C40F8, 0x3FBA80, // Province array, count and terrain table.
+    0x660, 0xE0, 0x598, // Province size, terrain index and winter flag.
+    0x5A8FA4, 0x5A8FC0, // Mod name and prefix.
+    0x492AA4, 0x2C40E0, 0x492ACC, 0x4A0048, // Layers, selection, player, clock.
 };
 
 inline constexpr WindowPatch steamWindowPatches[] = {

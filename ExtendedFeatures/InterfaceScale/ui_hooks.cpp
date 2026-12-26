@@ -1,4 +1,5 @@
 #include "graphics_hooks.h"
+#include "../renderer.h"
 #include <array>
 #include <string>
 #include <vector>
@@ -93,7 +94,43 @@ BYTE* activeController = nullptr;
 BYTE* activeCountry = nullptr;
 BYTE* controllerSurface = nullptr;
 BYTE* scaleOptions = nullptr;
-enum OptionButton { UiMinus, UiPlus, BarMinus, BarPlus, Waves, Clouds, OptionButtonCount };
+enum OptionButton { UiMinus, UiPlus, BarMinus, BarPlus, RendererChoice, FpsCounter, EffectsPage,
+                    RestartGame, RestartCancel, RestartConfirm, PreviousPage, NextPage, PickPreset,
+                    FirstEffect, OptionButtonCount = FirstEffect + Water::effectCount };
+bool showingEffects = false;
+int effectPage = 0;
+bool confirmRestart = false;
+HANDLE restartProcess = nullptr;
+const char* restartError = nullptr;
+
+bool RestartPending() {
+    if (!restartProcess) return false;
+    if (WaitForSingleObject(restartProcess, 0) == WAIT_TIMEOUT) return true;
+    CloseHandle(restartProcess);
+    restartProcess = nullptr;
+    restartError = "Restart cancelled";
+    return false;
+}
+
+void RequestRestart(HWND window) {
+    if (RestartPending()) return;
+    wchar_t file[MAX_PATH]{};
+    const DWORD length = GetModuleFileNameW(nullptr, file, MAX_PATH);
+    const auto* slash = length && length < MAX_PATH ? wcsrchr(file, L'\\') : nullptr;
+    restartError = "Check FTGRestart.exe";
+    if (!slash) return;
+    const std::wstring directory(file, slash - file);
+    const auto helper = directory + L"\\FTGRestart.exe";
+    std::wstring command = L"\"" + helper + L"\" " + std::to_wstring(reinterpret_cast<UINT_PTR>(window))
+                         + L" " + GetCommandLineW();
+    STARTUPINFOW startup{sizeof(startup)};
+    PROCESS_INFORMATION process{};
+    if (!CreateProcessW(helper.c_str(), command.data(), nullptr, nullptr, FALSE, 0, nullptr,
+                        directory.c_str(), &startup, &process)) return;
+    CloseHandle(process.hThread);
+    restartProcess = process.hProcess;
+    restartError = nullptr;
+}
 RECT graphicsPanel{};
 RECT optionButtons[OptionButtonCount] = {};
 int scalePress = -1;
@@ -389,11 +426,73 @@ void DrawScaleRow(const RECT& row, OptionButton item, const char* label, int per
     CenterText(value, {minus.right, row.top + 3, plus.left, row.bottom}, true);
 }
 
-void DrawEffectOption(const RECT& row, OptionButton item, const char* label, bool enabled) {
+void DrawEffectOption(const RECT& row, int item, const char* label, bool enabled) {
     auto& button = optionButtons[item];
     button = {row.right - 50, row.top, row.right, row.bottom};
     Text(label, row.left, row.top + 3, button.left - row.left);
     DrawAction(button, enabled ? "ON" : "OFF", Inside(button, pointer), scalePress == item);
+}
+
+const char* OptionHelp(int id) {
+    switch (id) {
+    case UiMinus: case UiPlus: return "Changes the size of panels and menus without zooming the map.";
+    case BarMinus: case BarPlus: return "Changes the size of the resource bar at the top of the screen.";
+    case RendererChoice: return "Switches between DirectDraw, DX11 and Vulkan. Restart to apply.";
+    case FpsCounter: return "Shows frames per second below the resource bar.";
+    case EffectsPage: return showingEffects ? "Return to display and interface settings." :
+        "Open the map effects and style pages.";
+    case RestartGame: return "Open the restart confirmation. Save your campaign first.";
+    case RestartConfirm: return "Close and reopen the game. Unsaved progress will be lost.";
+    case RestartCancel: return "Keep playing without restarting.";
+    case PreviousPage: return "Show the previous page of map effects.";
+    case NextPage: return "Show the next page of map effects.";
+    case PickPreset:
+        return Water::style == Water::Player ?
+            "Player remembers your choices. Click to try Classic without changing Player." :
+            "Click for the next style. Return to Player to restore your own settings.";
+    default: return Water::effects[id - FirstEffect].hint;
+    }
+}
+
+void DrawOptionHelp(long labelLeft) {
+    if (!Inside(graphicsPanel, pointer) || scalePress >= 0) return;
+    for (int id = 0; id < OptionButtonCount; ++id) {
+        RECT area = optionButtons[id];
+        if (area.right <= area.left) continue;
+        if (id >= FirstEffect || id == RendererChoice || id == FpsCounter || id == UiPlus || id == BarPlus)
+            area.left = labelLeft;
+        if (!Inside(area, pointer)) continue;
+
+        // Draw inside the panel so the next native repaint also clears the hint.
+        const long left = graphicsPanel.left + 12, right = graphicsPanel.right - 12;
+        std::string help = OptionHelp(id);
+        if (id >= FirstEffect + Water::gpuFirst && Video::active == Video::Renderer::DirectDraw)
+            help += " Requires DX11 or Vulkan.";
+        std::vector<std::string> lines;
+        size_t start = 0;
+        while (start < help.size()) {
+            size_t end = help.size();
+            while (TextWidth(help.substr(start, end - start).c_str()) > right - left - 22) {
+                const auto space = help.rfind(' ', end - 1);
+                if (space == std::string::npos || space <= start) break;
+                end = space;
+            }
+            lines.push_back(help.substr(start, end - start));
+            start = end + 1;
+        }
+        const long height = 18 * static_cast<long>(lines.size()) + 18;
+        const long top = pointer.y < (graphicsPanel.top + graphicsPanel.bottom) / 2 ?
+            graphicsPanel.bottom - height - 19 : graphicsPanel.top + 19;
+        const RECT box{left, top, right, top + height};
+        if (art.heading) Frame(art.heading, {0, 0, 40, 21}, box, 6);
+        else Tile(art.options, {160, 200, 192, 220}, box);
+        long y = top + 9;
+        for (const auto& line : lines) {
+            CenterText(line.c_str(), {left + 10, y, right - 10, y + 18});
+            y += 18;
+        }
+        return;
+    }
 }
 
 int __fastcall DrawScaleOptions(BYTE* option, void*, int pass) {
@@ -431,17 +530,69 @@ int __fastcall DrawScaleOptions(BYTE* option, void*, int pass) {
     const bool compact = width < 264;
     auto* labelFont = font;
     if (auto* title = CachedInterfaceFont(interfaceFonts[2])) font = title;
-    CenterText("GRAPHICS", row(32), true);
+    const auto& group = Water::pages[effectPage];
+    CenterText(showingEffects ? group.title : "GRAPHICS", row(32), true);
     font = labelFont;
+    const bool pending = RestartPending();
+    if (confirmRestart || pending) {
+        CenterText("RESTART GAME", row(101), true);
+        if (pending) {
+            CenterText("Closing game...", row(191));
+        } else {
+            CenterText("Unsaved progress", row(154));
+            CenterText("will be lost.", row(177), true);
+            CenterText(nativeSession.SinglePlayer(steamImage) ? "No automatic save." : "You will disconnect.", row(210));
+            auto& cancel = optionButtons[RestartCancel];
+            auto& accept = optionButtons[RestartConfirm];
+            cancel = row(266);
+            accept = row(300);
+            DrawAction(cancel, "CANCEL", Inside(cancel, pointer), scalePress == RestartCancel);
+            DrawAction(accept, "RESTART NOW", Inside(accept, pointer), scalePress == RestartConfirm);
+        }
+        DrawOptionHelp(x + inset);
+        return result;
+    }
+    if (Water::activeRenderer) {
+        auto& page = optionButtons[EffectsPage];
+        page = row(showingEffects ? 359 : 324);
+        DrawAction(page, showingEffects ? "BACK" : "MAP EFFECTS",
+                   Inside(page, pointer), scalePress == EffectsPage);
+        if (showingEffects) {
+            const bool styles = group.first == Water::gpuFirst;
+            for (int i = 0; i < group.count; ++i) {
+                const int id = group.first + i;
+                const auto& effect = Water::effects[id];
+                DrawEffectOption(row((styles ? 173 : 78) + 30 * i), FirstEffect + id, effect.label, effect.enabled);
+            }
+            if (styles) {
+                CenterText("APPLY PRESET", row(77), true);
+                auto& preset = optionButtons[PickPreset];
+                preset = row(105);
+                DrawAction(preset, Water::presets[Water::style].name, Inside(preset, pointer), scalePress == PickPreset);
+                CenterText("DX11 / VULKAN", row(144), true);
+            }
+            const auto bar = row(328);
+            auto& prev = optionButtons[PreviousPage];
+            auto& next = optionButtons[NextPage];
+            prev = {bar.left, bar.top, bar.left + 46, bar.bottom};
+            next = {bar.right - 46, bar.top, bar.right, bar.bottom};
+            DrawAction(prev, "<", Inside(prev, pointer), scalePress == PreviousPage);
+            DrawAction(next, ">", Inside(next, pointer), scalePress == NextPage);
+            char number[16]{};
+            snprintf(number, sizeof(number), "%d / %d", effectPage + 1, Water::pageCount);
+            CenterText(number, {prev.right, bar.top + 3, next.left, bar.bottom}, true);
+            const char* hint = styles && Video::active == Video::Renderer::DirectDraw ?
+                "GPU filters inactive" : "Changes saved instantly";
+            CenterText(scaleSaved ? hint : "Could not save settings", row(394), !scaleSaved);
+            DrawOptionHelp(x + inset);
+            return result;
+        }
+    }
     CenterText("INTERFACE", row(95), true);
     DrawScaleRow(row(124), UiMinus, compact ? "UI" : "UI SCALE", InterfaceScale::requested);
     if (InterfaceScale::toolbarReady)
         DrawScaleRow(row(156), BarMinus, compact ? "TOP BAR" : "TOP BAR SCALE", InterfaceScale::toolbarRequested);
-    if (Water::activeRenderer) {
-        CenterText("MAP EFFECTS", row(238), true);
-        DrawEffectOption(row(267), Waves, "WATER WAVES", Water::wavesEnabled);
-        DrawEffectOption(row(299), Clouds, "MAP CLOUDS", Water::cloudsEnabled);
-    }
+    CenterText("DISPLAY", row(230), true);
     const int sidebar = SidebarScale(surface);
     const int bar = InterfaceScale::toolbar.percent;
     if (sidebar < InterfaceScale::requested || (InterfaceScale::toolbarReady && bar < InterfaceScale::toolbarRequested)) {
@@ -449,12 +600,36 @@ int __fastcall DrawScaleOptions(BYTE* option, void*, int pass) {
         snprintf(limits, sizeof(limits), "Fits: UI %d%%, Bar %d%%", sidebar, bar);
         CenterText(limits, row(185));
     }
-    CenterText(scaleSaved ? "Changes saved instantly" : "Could not save settings", row(394), !scaleSaved);
+    const auto renderer = row(260);
+    auto& button = optionButtons[RendererChoice];
+    button = {renderer.right - (compact ? 64 : 102), renderer.top, renderer.right, renderer.bottom};
+    Text("RENDERER", renderer.left, renderer.top + 3, button.left - renderer.left);
+    DrawAction(button, compact && Video::requested == Video::Renderer::DirectDraw ? "DDraw" : Video::Name(Video::requested),
+               Inside(button, pointer), scalePress == RendererChoice);
+    DrawEffectOption(row(292), FpsCounter, "SHOW FPS", Video::showFps);
+    auto& restart = optionButtons[RestartGame];
+    restart = row(356);
+    DrawAction(restart, "RESTART GAME", Inside(restart, pointer), scalePress == RestartGame);
+    const char* status = "Changes saved instantly";
+    if (Video::requested != Video::active) {
+        if (Video::requested == Video::startup)
+            status = Video::active == Video::Renderer::DX11 ? "Using DX11" : "Using DirectDraw";
+        else if (Video::requested == Video::Renderer::DirectDraw)
+            status = "Restart the game";
+        else
+            status = compact ? "Restart in window" : "Restart in windowed mode";
+    }
+    if (!scaleSaved) status = "Could not save settings";
+    CenterText(restartError ? restartError : status, row(394), restartError || !scaleSaved);
+    DrawOptionHelp(x + inset);
     return result;
 }
 
 BYTE* __fastcall CloseScaleOptions(BYTE* option, void*, unsigned flags) {
     if (scaleOptions == option) {
+        showingEffects = false;
+        confirmRestart = false;
+        restartError = nullptr;
         scaleOptions = nullptr;
         scalePress = -1;
     }
@@ -504,6 +679,22 @@ void __fastcall DrawSidebarPass(BYTE* object, void*, int pass) {
     }
 }
 
+void DrawFrameRate(BYTE* surface, LONG toolbarBottom, RECT flags) {
+    if (!Video::showFps) return;
+    // System DirectDraw presents outside our proxy. Count the campaign HUD pass there.
+    if (!Video::presenting) Video::frameRate.Tick();
+    const LONG right = SurfaceBounds(surface).right - 72;
+    LONG top = (std::max)(toolbarBottom, LONG(InterfaceScale::toolbarHeight)) + 6;
+    if (flags.right > right - 80 && flags.left < right && flags.bottom > top && flags.top < top + 20)
+        top = flags.bottom + 4;
+    if (right < 80 || top + 20 > SurfaceBounds(surface).bottom) return;
+    PrepareInterfaceArt();
+    if (!font) return;
+    char label[20] = "-- FPS";
+    if (Video::frameRate.fps) snprintf(label, sizeof(label), "%u FPS", Video::frameRate.fps);
+    DrawAction({right - 80, top, right, top + 20}, label, false, false);
+}
+
 void __fastcall DrawNotifications(BYTE* controller, void*) {
     auto* country = nativeSession.PlayerCountry(steamImage);
     auto* surface = GameSurface();
@@ -547,6 +738,11 @@ void __fastcall DrawNotifications(BYTE* controller, void*) {
     if (flagScale > InterfaceScale::minimum)
         strip.Enlarge(surface, geometry, InterfaceScale::Bounds(origin.x, origin.y, notifierCount * flagWidth,
                        flagHeight, flagScale), notifierCount);
+    RECT flags = strip.bounds;
+    if (notifierCount > 0 && IsRectEmpty(&flags))
+        flags = {origin.x, origin.y, origin.x + notifierCount * flagWidth, origin.y + flagHeight};
+    Video::singlePlayerFrame = !ScaleOptionsOpen() && nativeSession.SinglePlayer(steamImage);
+    DrawFrameRate(surface, status.bounds.bottom, flags);
 }
 
 struct PopupTooltipSource {

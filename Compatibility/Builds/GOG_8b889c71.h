@@ -41,6 +41,10 @@ inline constexpr MapRenderProfile gogMap{
     0x48CAB0, // World height.
     0x484A90, // Map palette.
     {0, 4, 8, 0x0C, 0x18, 2, 3},
+    0x497190, 0x2BE0F4, 0x3F5A80, // Province array, count and terrain table.
+    0x65C, 0xDC, 0x594, // Province size, terrain index and winter flag.
+    0x5A2794, 0x5A27B0, // Mod name and prefix.
+    0x48CAA4, 0x2BE0DC, 0x48CACC, 0x49A048, // Layers, selection, player, clock.
 };
 
 inline constexpr GameSessionProfile gogSession{

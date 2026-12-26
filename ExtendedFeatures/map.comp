@@ -1,0 +1,54 @@
+#version 450
+layout(local_size_x=8,local_size_y=8) in;
+layout(std430,binding=0) readonly buffer Source {
+    ivec4 region;
+    ivec4 meta;
+    ivec4 dims;
+    ivec4 bounds;
+    uint pixels[];
+};
+layout(std430,binding=1) writeonly buffer Filtered { uint outputPixels[]; };
+uint ReadOriginal(ivec2 q) {
+    int pos = q.y * region.z + q.x;
+    return (pixels[(dims.x * dims.y >> 1) + (pos >> 1)] >> ((pos & 1) * 16)) & 65535u;
+}
+uint ReadMap(ivec2 q) {
+    int pos = q.y * region.z + q.x;
+    return (pixels[dims.z + (pos >> 1)] >> ((pos & 1) * 16)) & 65535u;
+}
+uint Wind(int x, int y) {
+    int pos = (y & 511) * 512 + (x & 511);
+    uint data = pixels[dims.z - 131072 + (pos >> 1)];
+    return (data >> ((pos & 1) * 16)) & 65535u;
+}
+uint Zone(ivec2 q) {
+    int start = dims.z + ((region.z * region.w + 1) >> 1);
+    uint data = pixels[start + q.y * ((region.z + 3) >> 2) + (q.x >> 2)];
+    return (data >> ((q.x & 3) * 8)) & 255u;
+}
+bool IsSea(ivec2 q) {
+    int start = dims.z + ((region.z * region.w + 1) >> 1);
+    uint bits = pixels[start + q.y * ((region.z + 31) >> 5) + (q.x >> 5)];
+    return (bits & (1u << (q.x & 31))) != 0u;
+}
+#define float2 vec2
+#define float3 vec3
+#define int2 ivec2
+#include "map_light.inc"
+
+uint Pack565(vec3 color) {
+    uvec3 p = uvec3(color * vec3(31.0,63.0,31.0) + 0.5);
+    return (p.r << 11) | (p.g << 5) | p.b;
+}
+void main() {
+    ivec2 xy = ivec2(gl_GlobalInvocationID.xy) * ivec2(2,1);
+    if (xy.x >= dims.x || xy.y >= dims.y) return;
+    int index = (xy.y * dims.x + xy.x) >> 1;
+    uint pair = pixels[index];
+    if (xy.y < bounds.y || xy.y >= bounds.w || xy.x + 1 < bounds.x || xy.x >= bounds.z) {
+        outputPixels[index] = pair;
+        return;
+    }
+    outputPixels[index] = Pack565(Illuminate(xy, pair & 65535u)) |
+        (Pack565(Illuminate(xy + ivec2(1,0), pair >> 16)) << 16);
+}

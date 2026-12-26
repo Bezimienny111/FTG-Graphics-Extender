@@ -33,6 +33,7 @@ void AttachExtenderInput(HWND window);
 void SelectInterfaceScaleBuild(const Compatibility::GraphicsBuild& graphics);
 bool InstallInterfaceScale(BYTE* image, SIZE_T imageSize);
 const char* GraphicsInstallError();
+bool InstallFrameWait(BYTE* image, SIZE_T imageSize, const GraphicsPatch& wait);
 bool RestoreGraphics();
 #ifdef FTG_WINDOW_PROXY_TEST
 bool ValidateInterfaceScale(BYTE* image, SIZE_T imageSize, SIZE_T& count);

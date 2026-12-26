@@ -248,6 +248,13 @@ bool InstallInterfaceScale(BYTE* image, SIZE_T imageSize) {
     return true;
 }
 
+// Optional: a mismatched wait site must not disable the display or UI hooks.
+bool InstallFrameWait(BYTE* image, SIZE_T imageSize, const GraphicsPatch& wait) {
+    if (installedCount >= _countof(edits) ||
+        !PreparePatch(image, imageSize, wait, "frame-wait", edits[installedCount])) return false;
+    return ApplyPreparedPatches(installedCount + 1);
+}
+
 bool RestoreGraphics() {
     InterfaceScale::ready = false;
     InterfaceScale::toolbarReady = false;

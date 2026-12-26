@@ -9,11 +9,12 @@ struct GraphicsBuild {
     const GameSessionProfile& session;
     const UiLayoutProfile& layout;
     DWORD cursorRva;
+    PatchSite frameWait; // Message loop's push 10 and call Sleep.
 };
 
 inline constexpr GraphicsBuild graphicsBuilds[] = {
-    {steamBuild, steamUi, steamSession, steamUiLayout, steamCursorRva},
-    {gogBuild, gogUi, gogSession, gogUiLayout, gogCursorRva},
+    {steamBuild, steamUi, steamSession, steamUiLayout, steamCursorRva, {0x238BDF, "6a0aff1560b06500"}},
+    {gogBuild, gogUi, gogSession, gogUiLayout, gogCursorRva, {0x2337E4, "6a0aff1560606500"}},
 };
 
 inline const GraphicsBuild* FindGraphicsBuild(const BuildProfile* build) {

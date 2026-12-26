@@ -3,6 +3,7 @@
 #include <windows.h>
 #include <ddraw.h>
 #include <winver.h>
+#include "ExtendedFeatures/renderer.h"
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
@@ -15,7 +16,7 @@
 #include "ExtendedFeatures/InterfaceScale/graphics_hooks.h"
 
 namespace {
-constexpr char proxyVersion[] = "1.0.0-beta.2";
+constexpr char proxyVersion[] = "1.0.0-beta.17";
 wchar_t logPath[MAX_PATH] = {};
 
 void WriteLog(const char* format, ...) {
@@ -183,7 +184,28 @@ INIT_ONCE settingsOnce = INIT_ONCE_STATIC_INIT;
 INIT_ONCE drawOnce = INIT_ONCE_STATIC_INIT;
 bool borderless = true;
 bool patchesApplied = false;
+HWND gameWindow = nullptr;
 DirectDrawFunction systemDirectDraw = nullptr;
+DWORD frameDelayMs = 10;
+
+constexpr DWORD FrameDelay(UINT configured, bool foregroundCampaign) {
+    return foregroundCampaign && configured >= 1 && configured < 10 ? configured : 10;
+}
+
+// Only the message-loop delay is redirected. FTG's other waits are untouched.
+void WINAPI WaitBeforeMessages() {
+    const bool campaign = Video::singlePlayerFrame;
+    Video::singlePlayerFrame = false;
+    const DWORD delay = FrameDelay(frameDelayMs, campaign && gameWindow &&
+        GetForegroundWindow() == gameWindow && !IsIconic(gameWindow));
+    if (campaign && Video::performanceLog) {
+        const auto began = Video::MapTiming::Now();
+        Sleep(delay);
+        Video::timing.frameWait.Add(Video::MapTiming::Now() - began);
+    } else {
+        Sleep(delay);
+    }
+}
 
 bool MatchPatches(bool replacement) {
     for (SIZE_T index = 0; index < activeBuild->patchCount; ++index) {
@@ -251,26 +273,38 @@ BOOL CALLBACK ReadSettings(PINIT_ONCE, PVOID, PVOID*) {
         return TRUE;
     }
     borderless = GetPrivateProfileIntW(L"Window", L"Borderless", 1, path) == 1;
+    Video::Configure(path);
+    if (GetPrivateProfileIntW(L"Graphics", L"PerformanceLog", 1, path) == 1)
+        Video::performanceLog = WriteLog;
     InterfaceScale::Configure(path);
     const auto* graphics = Compatibility::FindGraphicsBuild(activeBuild);
     if (graphics) SelectInterfaceScaleBuild(*graphics);
     LogPath("Settings INI", path);
     WriteLog("Settings: Borderless=%u (missing key/file defaults to 1)", static_cast<unsigned>(borderless));
-    Water::wavesEnabled = GetPrivateProfileIntW(L"Graphics", L"AnimatedWater", 0, path) == 1;
-    Water::cloudsEnabled = GetPrivateProfileIntW(L"Graphics", L"MapClouds", 0, path) == 1;
-    if (Water::wavesEnabled || Water::cloudsEnabled || graphics) {
+    Water::Configure(path);
+    if (Water::Options() || graphics) {
         const UINT duration = GetPrivateProfileIntW(L"Graphics", L"WaveDuration", 8, path);
         if (duration >= 3 && duration <= 30) Water::waveDuration = duration;
         const UINT strength = GetPrivateProfileIntW(L"Graphics", L"WaveStrength", 125, path);
         if (strength >= 10 && strength <= 200) Water::waveStrength = static_cast<int>(strength);
         const auto* renderer = activeBuild ? activeBuild->map : nullptr;
         const bool installed = renderer && Water::Install(gameBase, gameImageSize, *renderer);
-        WriteLog("Settings: AnimatedWater=%d, MapClouds=%d, %s", Water::wavesEnabled, Water::cloudsEnabled,
+        WriteLog("Settings: AnimatedWater=%d, MapClouds=%d, %s", Water::effects[0].enabled, Water::effects[3].enabled,
                  installed ? "enabled" : "unsupported map renderer");
     }
     if (graphics && gameImageSize) {
         const bool installed = InstallInterfaceScale(gameBase, gameImageSize);
         WriteLog("UI scale: %s", installed ? "hooks installed" : GraphicsInstallError());
+        const UINT requested = GetPrivateProfileIntW(L"Graphics", L"FrameDelayMs", 1, path);
+        frameDelayMs = FrameDelay(requested, true);
+        if (installed && frameDelayMs < 10) {
+            const auto wait = BindGraphicsPatch(graphics->frameWait, Compatibility::steamImageBase,
+                PatchEncoding::Call, reinterpret_cast<ULONG_PTR>(WaitBeforeMessages));
+            if (InstallFrameWait(gameBase, gameImageSize, wait))
+                WriteLog("Frame delay: %lu ms in foreground single-player campaign", frameDelayMs);
+            else
+                WriteLog("Frame delay: original 10 ms retained, unsupported wait site");
+        }
     }
     return TRUE;
 }
@@ -289,6 +323,7 @@ HWND WINAPI CreateGameWindow(DWORD extendedStyle, LPCSTR className, LPCSTR title
     }
     HWND window = originalCreateWindow(extendedStyle, className, title, style, left, top,
                                        width, height, parent, menu, instance, parameter);
+    if (window && !parent && !gameWindow) gameWindow = window;
     if (window != nullptr && parent == nullptr && InterfaceScale::ready) {
         AttachExtenderInput(window);
     }
@@ -408,6 +443,31 @@ extern "C" HRESULT WINAPI FTGDirectDrawCreate(GUID* guid, LPDIRECTDRAW* draw, IU
     }
     HRESULT result = systemDirectDraw(guid, draw, outer);
     WriteLog("DirectDrawCreate: HRESULT=0x%08lX", static_cast<unsigned long>(result));
+    using Video::Renderer;
+    const bool windowed = activeBuild && gameWindow && gameBase[activeBuild->windowedRva];
+    if (SUCCEEDED(result) && draw && *draw && !outer && !Video::presenting) {
+        if (Video::startup == Renderer::DirectDraw) {
+            if (windowed && borderless && patchesApplied && Video::directDraw16) {
+                const HRESULT status = Video::Enable(Renderer::DirectDraw, gameWindow, true, draw, WriteLog);
+                if (status == S_OK) WriteLog("DirectDraw: borderless RGB565 with GDI presentation");
+                else if (status == S_FALSE) WriteLog("DirectDraw: native 16-bit mode");
+                else WriteLog("DirectDraw: RGB565 unavailable (0x%08lX), using native mode", status);
+            }
+        } else if (windowed) {
+            for (auto mode = Video::startup; mode != Renderer::DirectDraw;
+                 mode = mode == Renderer::Vulkan ? Renderer::DX11 : Renderer::DirectDraw) {
+                const HRESULT status = Video::Enable(mode, gameWindow, patchesApplied, draw, WriteLog);
+                if (SUCCEEDED(status)) {
+                    Video::active = mode;
+                    break;
+                }
+                WriteLog("%s unavailable (0x%08lX), trying fallback", Video::Name(mode), status);
+            }
+        } else {
+            WriteLog("Renderer override requires a supported windowed game.");
+        }
+    }
+    WriteLog("Renderer: %s", Video::Name(Video::active));
     return result;
 }
 
@@ -452,11 +512,118 @@ HWND WINAPI CaptureWindow(DWORD, LPCSTR, LPCSTR, DWORD style, int left, int top,
     return reinterpret_cast<HWND>(1);
 }
 
+static_assert(FrameDelay(1, true) == 1 && FrameDelay(1, false) == 10);
+static_assert(FrameDelay(0, true) == 10 && FrameDelay(10, true) == 10 && FrameDelay(11, true) == 10);
+static_assert(Water::MapFrames::ScrollDelta(18940, 18944) == -4);
+static_assert(Water::MapFrames::ScrollDelta(-18940, 18944) == 4);
+static_assert(Water::MapFrames::ScrollDelta(32, 18944) == 32);
 static_assert(Water::VisibleSpan(0, 1088, 1080) == 1080);
 static_assert(Water::VisibleSpan(224, 1376, 1366) == 1142);
 static_assert(Water::VisibleSpan(30, 800, 900) == 770);
 static_assert(Water::VisibleSpan(1080, 1088, 1080) == 0);
 static_assert(Water::VisibleSpan(-1, 800, 800) == 0);
+static_assert(Water::Landscape::AutumnWeight(9, 15) > Water::Landscape::AutumnWeight(8, 15));
+static_assert(Water::Landscape::AutumnWeight(0, 1) == 0);
+static_assert(Water::GradeFor(Water::Player, Water::OldAtlas) == Water::OldAtlas);
+static_assert(Water::GradeFor(Water::Natural, Water::OldAtlas) == Water::Natural);
+static_assert(Video::ZoneStride(2560) * sizeof(WORD) == 2560);
+static_assert(Video::ZoneStride(1) == 2 && Video::ZoneStride(4) == 2 && Video::ZoneStride(5) == 4);
+static_assert(Video::SeaStride(32) == 2 && Video::SeaStride(33) == 4);
+static_assert(Water::Landscape::Band::IsSea(Water::Landscape::ocean));
+static_assert(Water::Landscape::Band::IsSea(1) && !Water::Landscape::Band::IsSea(0));
+static_assert(!Water::Landscape::Band::IsSea(Water::Landscape::river));
+static_assert(!Water::Landscape::Band::IsSea(Water::Landscape::land | Water::Landscape::woods));
+static_assert(Water::Landscape::Snowpack::Weight(0) == 0);
+static_assert(Water::Landscape::Snowpack::Weight(9000) == 128);
+static_assert(Water::Landscape::Snowpack::Weight(18000) == 256);
+static_assert(Water::pages[Water::pageCount - 1].first + Water::pages[Water::pageCount - 1].count == Water::effectCount);
+
+bool TestRegionalWeather() {
+    using Map = Water::Landscape;
+    Map map;
+    map.climates.resize(4);
+    map.ParseClimates(R"(province={id=1 region="North America" area="West" climate=ncontinental
+        history={id=2 climate=desertic} } # ignore the nested climate
+        province={id=2 region="North America" area="East" climate=desertic}
+        province={id=3 region="North America" area="West" climate=scontinental})");
+    const auto& north = map.climates[1];
+    const auto& south = map.climates[3];
+    if (north.region != Map::Climate::Seed("North America") || north.region != south.region ||
+        north.area != south.area || north.area == map.climates[2].area) return false;
+    bool dry = false, rain = false, heavy = false, seasonal = false;
+    for (int day = 0; day < 720; ++day) {
+        const int strength = north.Intensity(day);
+        if (strength > 14 || map.climates[2].Intensity(day) != 0) return false;
+        dry |= strength == 0;
+        rain |= strength > 0 && strength < 10;
+        heavy |= strength >= 10;
+        seasonal |= strength != south.Intensity(day);
+    }
+    return dry && rain && heavy && seasonal && Map::Snowpack::Zone(0, 256) == 3 &&
+           Map::Snowpack::Zone(14, 256) == 242 && Map::Snowpack::Zone(1, 0) == 19;
+}
+
+bool TestThaw() {
+    Water::Landscape::Snowpack snow;
+    snow.SetWinter(true, 359, true);
+    snow.Advance(0, 359);
+    snow.SetWinter(false, 360, false);
+    snow.Advance(10000, 360);
+    if (snow.weight < 248 || snow.weight >= 256) return false;
+    const int first = snow.weight;
+    snow.Advance(10000, 360);
+    if (snow.weight != first) return false;
+    snow.Advance(10000, 368);
+    if (snow.weight != 128) return false;
+    Water::WaterMask mask{};
+    constexpr int shade = 46 * 64 + 32;
+    mask.terrainIndex[0x001f] = shade + 2;
+    mask.previous[shade + 4] = 0xf800;
+    snow.winterScale = 4;
+    snow.terrainScale = 2;
+    if (snow.ThawColor(0x001f, mask, false, 128) != 0x8010) return false;
+    snow.terrainScale = 3;
+    if (snow.ThawColor(0x001f, mask, false, 128) != 0x001f) return false;
+    snow.Advance(10000, 377);
+    return snow.weight == 0;
+}
+
+bool TestOriginalSnapshot() {
+    Water::MapFrames frames;
+    WORD before[] = {1, 2, 3, 4};
+    WORD after[] = {1, 2, 3, 4};
+    frames.ready.view = frames.job.view = {0, 0, 4, 1, 32, 0, false, 1, 123, false, false, true};
+    frames.ready.original = before;
+    frames.ready.originalGeneration = 7;
+    frames.job.original = after;
+    frames.job.generation = 8;
+    frames.job.rows.resize(1);
+    frames.PrepareOriginal();
+    if (frames.job.originalGeneration != 7 || !frames.job.rows[0].unchanged) return false;
+    frames.shiftX = 1;
+    after[0] = 2;
+    after[1] = 3;
+    after[2] = 4;
+    after[3] = 5;
+    frames.PrepareOriginal();
+    if (frames.job.originalGeneration != 8 || !frames.job.rows[0].unchanged) return false;
+    after[1] = 9;
+    frames.PrepareOriginal();
+    return !frames.job.rows[0].unchanged;
+}
+
+bool TestMapCapture() {
+    // Eight SIMD lanes plus a scalar tail. Protect changes in both.
+    WORD source[10]{}, output[10]{}, row[10]{}, saved[10]{};
+    for (int i = 0; i < 10; ++i) output[i] = WORD(20 + i);
+    row[1] = 4;
+    row[9] = 7;
+    const bool equal = Water::MapFrames::CompositeRow<true>(row, source, output, 10, saved);
+    if (equal || saved[1] != 4 || saved[9] != 7 || row[1] != 4 || row[9] != 7 ||
+        row[2] != 22 || row[8] != 28 || saved[2] || saved[8]) return false;
+    return Water::MapFrames::CompositeRow<true>(row, row, output, 10, saved) &&
+        saved[1] == 4 && saved[9] == 7 && !std::memcmp(row, output, sizeof(row));
+}
 
 bool TestMapProfile(const BuildProfile& build, BYTE* image, SIZE_T size) {
     if (!build.map) return false;
@@ -680,11 +847,14 @@ int wmain(int argumentCount, wchar_t* arguments[]) {
     bool waves = false;
     wcscpy_s(InterfaceScale::iniPath, L"?:\\invalid\\settings.ini");
     const bool failedWriteSafe = !InterfaceScale::ChangePercent(scale, L"UIScale", 10) && scale == 150 &&
-        !Water::ToggleEffect(waves, L"AnimatedWater", InterfaceScale::iniPath) && !waves;
+        !Water::ToggleEffect(waves, L"AnimatedWater", InterfaceScale::iniPath) && !waves &&
+        !Video::Toggle(InterfaceScale::iniPath) && Video::requested == Video::Renderer::DirectDraw;
     std::puts(failedWriteSafe ? "PASS: failed INI write leaves settings intact" : "FAIL: INI rollback");
     const bool scalePassed = TestInterfaceScale() && failedWriteSafe;
     std::puts(scalePassed ? "PASS: UI scale steps, bounds, pixel scaling and pointer mapping" : "FAIL: UI scale geometry");
-    bool passed = scalePassed;
+    const bool mapPassed = TestMapCapture() && TestOriginalSnapshot() && TestThaw() && TestRegionalWeather();
+    if (!mapPassed) WriteLog("FAIL: map capture and composition");
+    bool passed = scalePassed && mapPassed;
     for (const auto& graphics : Compatibility::graphicsBuilds) {
     const auto& build = graphics.build;
     activeBuild = &build;
@@ -753,6 +923,9 @@ int wmain(int argumentCount, wchar_t* arguments[]) {
     HRESULT result = createDraw != nullptr ? createDraw(nullptr, &draw, nullptr) : E_FAIL;
     passed = passed && SUCCEEDED(result) && draw != nullptr;
     if (draw != nullptr) {
+        const bool rendererPassed = Video::TestRenderer(draw, WriteLog);
+        std::puts(rendererPassed ? "PASS: DX11 RGB565, window offset, frame upload and bitmap format" : "FAIL: DX11");
+        passed = passed && rendererPassed;
         draw->Release();
     }
     FreeLibrary(proxy);
